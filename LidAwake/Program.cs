@@ -279,13 +279,17 @@ namespace LidAwake
             using (var power = new PowerManager())
             using (var form = new StatusPopupForm(power, config, 0, null, null, null, null, null, null))
             {
+                form.TopMost = false;
+                form.Location = new System.Drawing.Point(-32000, -32000);
+                form.Show();
                 form.RefreshView();
-                form.CreateControl();
+                Application.DoEvents();
                 using (var bmp = new System.Drawing.Bitmap(form.Width, form.Height))
                 {
                     form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
                     bmp.Save(Path.Combine(outputDir, "popup-snapshot.png"), System.Drawing.Imaging.ImageFormat.Png);
                 }
+                form.Close();
             }
 
             using (var iconBmp = IconFactory.RenderAppIconBitmap(256))

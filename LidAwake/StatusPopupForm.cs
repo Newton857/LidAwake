@@ -232,14 +232,15 @@ namespace LidAwake
                 Location = new Point(S(20), S(166)),
                 Size = new Size(S(390), S(36)),
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9f),
-                ForeColor = Color.FromArgb(203, 213, 225),
-                BackColor = Color.FromArgb(38, 43, 54),
+                Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(30, 41, 59),
+                BackColor = Color.FromArgb(253, 230, 138),
                 Cursor = Cursors.Hand
             };
-            _screenOffButton.FlatAppearance.BorderColor = Color.FromArgb(60, 68, 84);
+            _screenOffButton.FlatAppearance.BorderColor = Color.FromArgb(252, 211, 77);
             _screenOffButton.FlatAppearance.BorderSize = 1;
-            _screenOffButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, 55, 68);
+            _screenOffButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(252, 211, 77);
+            _screenOffButton.FlatAppearance.MouseDownBackColor = Color.FromArgb(245, 158, 11);
             _screenOffButton.Click += (s, e) =>
             {
                 if (_onTurnOffScreen != null)
@@ -390,6 +391,8 @@ namespace LidAwake
             };
             exitBtn.FlatAppearance.BorderColor = Color.FromArgb(100, 52, 56);
             exitBtn.FlatAppearance.BorderSize = 1;
+            exitBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(62, 38, 44);
+            exitBtn.FlatAppearance.MouseDownBackColor = Color.FromArgb(78, 42, 48);
             exitBtn.Click += (s, e) =>
             {
                 if (_onExitApp != null)
@@ -535,12 +538,16 @@ namespace LidAwake
                 btn.BackColor = Color.FromArgb(37, 99, 235);
                 btn.ForeColor = Color.White;
                 btn.FlatAppearance.BorderColor = Color.FromArgb(96, 165, 250);
+                btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(29, 78, 216);
+                btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(30, 64, 175);
             }
             else
             {
                 btn.BackColor = Color.FromArgb(42, 48, 60);
                 btn.ForeColor = Color.FromArgb(203, 213, 225);
-                btn.FlatAppearance.BorderColor = Color.FromArgb(62, 70, 86);
+                btn.FlatAppearance.BorderColor = Color.FromArgb(78, 88, 108);
+                btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(56, 65, 82);
+                btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(71, 85, 105);
             }
         }
 

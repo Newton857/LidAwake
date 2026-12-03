@@ -1,0 +1,192 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace LidAwake
+{
+    internal static class Program
+    {
+        private const string SingleInstanceMutexName = @"Local\LidAwake_SingleInstance_v1";
+        private static readonly IntPtr HWND_BROADCAST = new IntPtr(0xffff);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern int RegisterWindowMessage(string lpString);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            EnableDpiAwareness();
+
+            bool startMinimized = false;
+            bool verifyPower = false;
+            string snapshotDir = null;
+
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string arg = args[i];
+                    if (string.Equals(arg, "--startup", StringComparison.OrdinalIgnoreCase))
+                    {
+                        startMinimized = true;
+                    }
+                    else if (string.Equals(arg, "--verify-power", StringComparison.OrdinalIgnoreCase))
+                    {
+                        verifyPower = true;
+                    }
+                    else if (string.Equals(arg, "--snapshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        snapshotDir = args[++i];
+                    }
+                }
+            }
+
+            if (verifyPower)
+            {
+                return RunPowerSelfVerify();
+            }
+
+            if (!string.IsNullOrEmpty(snapshotDir))
+            {
+                return RunSnapshot(snapshotDir);
+            }
+
+            int activateMsg = RegisterWindowMessage("LidAwake_Activate_Msg_v1");
+            bool createdNew;
+            using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    if (activateMsg != 0)
+                    {
+                        PostMessage(HWND_BROADCAST, activateMsg, IntPtr.Zero, IntPtr.Zero);
+                    }
+
+                    return 0;
+                }
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new TrayAppContext(startMinimized, activateMsg));
+            }
+
+            return 0;
+        }
+
+        private static void EnableDpiAwareness()
+        {
+            try
+            {
+                // PER_MONITOR_AWARE_V2 = -4
+                if (SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                // Ignore on older Windows versions.
+            }
+
+            try
+            {
+                SetProcessDPIAware();
+            }
+            catch
+            {
+                // Ignore.
+            }
+        }
+
+        private static int RunPowerSelfVerify()
+        {
+            var sb = new StringBuilder();
+            string reportPath = Path.Combine(Path.GetTempPath(), "lidawake-verify.txt");
+            var config = ConfigStore.Load();
+            using (var power = new PowerManager())
+            {
+                uint initAc, initDc;
+                if (!power.GetLidAction(out initAc, out initDc))
+                {
+                    File.WriteAllText(reportPath, "FAIL: Cannot read initial LIDACTION.");
+                    return 1;
+                }
+
+                sb.AppendLine(string.Format("Initial LIDACTION: AC={0} ({1}), DC={2} ({3})",
+                    initAc, PowerManager.FormatLidAction(initAc),
+                    initDc, PowerManager.FormatLidAction(initDc)));
+
+                string err;
+                if (!power.EnableGuard(config, out err))
+                {
+                    sb.AppendLine("FAIL: EnableGuard failed: " + err);
+                    File.WriteAllText(reportPath, sb.ToString());
+                    return 2;
+                }
+
+                uint onAc, onDc;
+                power.GetLidAction(out onAc, out onDc);
+                sb.AppendLine(string.Format("Enabled LIDACTION: AC={0}, DC={1}, SystemReq={2}, ExecReq={3}, ThreadExec={4}",
+                    onAc, onDc, power.HasSystemRequest, power.HasExecutionRequest, power.HasThreadExecutionState));
+
+                bool enabledOk = (onAc == 0 && onDc == 0 && (power.HasSystemRequest || power.HasExecutionRequest));
+
+                string disableErr;
+                bool disableCallOk = power.DisableGuard(config, out disableErr);
+
+                uint offAc, offDc;
+                power.GetLidAction(out offAc, out offDc);
+                sb.AppendLine(string.Format("Restored LIDACTION: AC={0} ({1}), DC={2} ({3}), DisableOk={4}, Err={5}",
+                    offAc, PowerManager.FormatLidAction(offAc),
+                    offDc, PowerManager.FormatLidAction(offDc),
+                    disableCallOk, disableErr ?? "none"));
+
+                bool restoredOk = (offAc == initAc && offDc == initDc && !power.IsGuardEnabled);
+                sb.AppendLine("Result: " + (enabledOk && restoredOk ? "PASS" : "FAIL"));
+                File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
+
+                return (enabledOk && restoredOk) ? 0 : 3;
+            }
+        }
+
+        private static int RunSnapshot(string outputDir)
+        {
+            Directory.CreateDirectory(outputDir);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            var config = ConfigStore.Load();
+            using (var power = new PowerManager())
+            using (var form = new StatusPopupForm(power, config, 0, null, null, null, null, null, null))
+            {
+                form.RefreshView();
+                form.CreateControl();
+                using (var bmp = new System.Drawing.Bitmap(form.Width, form.Height))
+                {
+                    form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                    bmp.Save(Path.Combine(outputDir, "popup-snapshot.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+
+            using (var iconBmp = IconFactory.RenderAppIconBitmap(256))
+            {
+                iconBmp.Save(Path.Combine(outputDir, "coffee-icon-256.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            return 0;
+        }
+    }
+}

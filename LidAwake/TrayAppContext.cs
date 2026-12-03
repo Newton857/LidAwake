@@ -20,11 +20,14 @@ namespace LidAwake
         private readonly ToolStripMenuItem _autoStartMenuItem;
 
         private readonly Timer _batteryTimer;
+        private readonly bool _isTestBranch;
+        private BlackoutForm _blackoutForm;
         private Icon _currentTrayIcon;
         private bool _exiting;
 
-        public TrayAppContext(bool startMinimized, int activateMsg)
+        public TrayAppContext(bool startMinimized, int activateMsg, bool isTestBranch)
         {
+            _isTestBranch = isTestBranch;
             _config = ConfigStore.Load();
             _power = new PowerManager();
 
@@ -39,8 +42,8 @@ namespace LidAwake
             _toggleMenuItem.Font = new Font(_toggleMenuItem.Font, FontStyle.Bold);
             _toggleMenuItem.Click += (s, e) => ToggleGuard();
 
-            var screenOffItem = new ToolStripMenuItem("仅熄屏（保持后台继续跑）");
-            screenOffItem.Click += (s, e) => TurnOffScreenWithGuard();
+            var screenOffItem = new ToolStripMenuItem("暗屏挂机（0% 亮度黑屏，后台与 Agent 不断）");
+            screenOffItem.Click += (s, e) => EnterBlackoutWithGuard();
 
             var openPanelItem = new ToolStripMenuItem("打开状态面板");
             openPanelItem.Click += (s, e) => _popup.ShowNearTray();
@@ -111,7 +114,7 @@ namespace LidAwake
                 _config,
                 activateMsg,
                 ToggleGuard,
-                TurnOffScreenWithGuard,
+                EnterBlackoutWithGuard,
                 SetTheme,
                 SetLowBatteryGuard,
                 SetAutoStart,
@@ -165,8 +168,14 @@ namespace LidAwake
             RefreshAllUi();
         }
 
-        private void TurnOffScreenWithGuard()
+        private void EnterBlackoutWithGuard()
         {
+            if (_blackoutForm != null && !_blackoutForm.IsDisposed)
+            {
+                _blackoutForm.Activate();
+                return;
+            }
+
             if (!_power.IsGuardEnabled)
             {
                 string err;
@@ -178,9 +187,25 @@ namespace LidAwake
                 }
             }
 
+            string lockErr;
+            if (!_power.EnterBlackoutLock(out lockErr))
+            {
+                ShowNotice("暗屏锁定失败", lockErr ?? "无法锁定显示唤醒锁。", ToolTipIcon.Error);
+                RefreshAllUi();
+                return;
+            }
+
             RefreshAllUi();
             _popup.Hide();
-            _power.TurnOffDisplay(_popup.Handle);
+
+            _blackoutForm = new BlackoutForm();
+            _blackoutForm.FormClosed += (s, e) =>
+            {
+                _power.ExitBlackoutLock();
+                _blackoutForm = null;
+                RefreshAllUi();
+            };
+            _blackoutForm.Show();
         }
 
         private void SetTheme(IconTheme theme)
@@ -199,6 +224,13 @@ namespace LidAwake
 
         private void SetAutoStart(bool enabled)
         {
+            if (_isTestBranch)
+            {
+                ShowNotice("测试分支提示", "测试分支不会修改正式版的开机自启配置。", ToolTipIcon.Info);
+                RefreshAllUi();
+                return;
+            }
+
             ConfigStore.SetAutoStart(enabled, Application.ExecutablePath);
             RefreshAllUi();
         }
@@ -257,9 +289,10 @@ namespace LidAwake
                 prevIcon.Dispose();
             }
 
+            string prefix = _isTestBranch ? "[测试分支] " : "";
             _trayIcon.Text = active
-                ? "LidAwake - 守护中（合盖/熄屏不睡眠）"
-                : "LidAwake - 已关闭（正常睡眠）";
+                ? prefix + "LidAwake - 守护中（合盖/暗屏不睡眠）"
+                : prefix + "LidAwake - 已关闭（正常睡眠）";
 
             _toggleMenuItem.Text = active ? "关闭合盖不睡眠" : "开启合盖不睡眠";
             _owlMenuItem.Checked = theme == IconTheme.Owl;
@@ -312,6 +345,13 @@ namespace LidAwake
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             SystemEvents.SessionEnding -= OnSessionEnding;
             Application.ApplicationExit -= OnApplicationExit;
+
+            if (_blackoutForm != null && !_blackoutForm.IsDisposed)
+            {
+                _blackoutForm.Close();
+                _blackoutForm.Dispose();
+                _blackoutForm = null;
+            }
 
             if (_power.IsGuardEnabled || _config.GuardActiveLastSession)
             {

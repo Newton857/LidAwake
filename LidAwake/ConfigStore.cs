@@ -57,9 +57,16 @@ namespace LidAwake
             }
         }
 
+        private static string _configFileName = "config.json";
+
+        public static void UseTestProfile()
+        {
+            _configFileName = "config-test.json";
+        }
+
         public static string ConfigFilePath
         {
-            get { return Path.Combine(ConfigDirectory, "config.json"); }
+            get { return Path.Combine(ConfigDirectory, _configFileName); }
         }
 
         public static AppConfig Load()

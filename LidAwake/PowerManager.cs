@@ -16,11 +16,8 @@ namespace LidAwake
         private const uint POWER_REQUEST_CONTEXT_SIMPLE_STRING = 0x00000001;
 
         private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+        private const uint ES_DISPLAY_REQUIRED = 0x00000002;
         private const uint ES_CONTINUOUS = 0x80000000;
-
-        private const uint WM_SYSCOMMAND = 0x0112;
-        private const int SC_MONITORPOWER = 0xF170;
-        private const int MONITOR_OFF = 2;
 
         private enum POWER_REQUEST_TYPE
         {
@@ -98,16 +95,13 @@ namespace LidAwake
         [DllImport("kernel32.dll")]
         private static extern uint SetThreadExecutionState(uint esFlags);
 
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-
         private IntPtr _powerRequestHandle = IntPtr.Zero;
-        private Timer _displayOffTimer;
 
         public bool IsGuardEnabled { get; private set; }
+        public bool IsBlackoutActive { get; private set; }
         public bool HasSystemRequest { get; private set; }
         public bool HasExecutionRequest { get; private set; }
+        public bool HasDisplayRequest { get; private set; }
         public bool HasThreadExecutionState { get; private set; }
 
         public bool TryGetActiveSchemeGuid(out Guid schemeGuid)
@@ -358,40 +352,62 @@ namespace LidAwake
                     PowerClearRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestExecutionRequired);
                 }
 
+                if (HasDisplayRequest)
+                {
+                    PowerClearRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
+                }
+
                 CloseHandle(_powerRequestHandle);
                 _powerRequestHandle = IntPtr.Zero;
             }
 
             HasSystemRequest = false;
             HasExecutionRequest = false;
+            HasDisplayRequest = false;
+            IsBlackoutActive = false;
 
             SetThreadExecutionState(ES_CONTINUOUS);
             HasThreadExecutionState = false;
         }
 
-        public void TurnOffDisplay(IntPtr windowHandle)
+        public bool EnterBlackoutLock(out string error)
         {
-            if (windowHandle == IntPtr.Zero)
+            error = null;
+            if (_powerRequestHandle == IntPtr.Zero)
             {
-                return;
+                if (!AcquireWakeLocks(out error))
+                {
+                    return false;
+                }
             }
 
-            if (_displayOffTimer != null)
+            if (!HasDisplayRequest)
             {
-                _displayOffTimer.Stop();
-                _displayOffTimer.Dispose();
-                _displayOffTimer = null;
+                HasDisplayRequest = PowerSetRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
             }
 
-            _displayOffTimer = new Timer { Interval = 400 };
-            _displayOffTimer.Tick += (s, e) =>
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+            IsBlackoutActive = true;
+            return true;
+        }
+
+        public void ExitBlackoutLock()
+        {
+            if (_powerRequestHandle != IntPtr.Zero && HasDisplayRequest)
             {
-                _displayOffTimer.Stop();
-                _displayOffTimer.Dispose();
-                _displayOffTimer = null;
-                PostMessage(windowHandle, WM_SYSCOMMAND, new IntPtr(SC_MONITORPOWER), new IntPtr(MONITOR_OFF));
-            };
-            _displayOffTimer.Start();
+                PowerClearRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
+                HasDisplayRequest = false;
+            }
+
+            IsBlackoutActive = false;
+            if (IsGuardEnabled)
+            {
+                SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+            }
+            else
+            {
+                SetThreadExecutionState(ES_CONTINUOUS);
+            }
         }
 
         public static string FormatLidAction(uint action)
@@ -408,13 +424,6 @@ namespace LidAwake
 
         public void Dispose()
         {
-            if (_displayOffTimer != null)
-            {
-                _displayOffTimer.Stop();
-                _displayOffTimer.Dispose();
-                _displayOffTimer = null;
-            }
-
             ReleaseWakeLocks();
         }
     }

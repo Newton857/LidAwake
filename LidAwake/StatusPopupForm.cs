@@ -225,10 +225,10 @@ namespace LidAwake
             };
             Controls.Add(_toggleButton);
 
-            // Secondary screen-off button
+            // Secondary blackout button
             _screenOffButton = new Button
             {
-                Text = "仅熄屏（保持后台与 Agent 继续运行）",
+                Text = "暗屏挂机（0% 亮度黑屏，后台与 Agent 不断）",
                 Location = new Point(S(20), S(166)),
                 Size = new Size(S(390), S(36)),
                 FlatStyle = FlatStyle.Flat,

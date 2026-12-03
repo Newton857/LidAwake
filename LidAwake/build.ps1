@@ -1,3 +1,7 @@
+param(
+    [switch]$TestOnly
+)
+
 $ErrorActionPreference = "Stop"
 
 $srcDir = $PSScriptRoot
@@ -6,23 +10,25 @@ if (-not (Test-Path $csc)) {
     throw "Compiler not found: $csc"
 }
 
-# Stop running LidAwake gracefully if present
-$running = Get-Process -Name "LidAwake" -ErrorAction SilentlyContinue
+$exeName = if ($TestOnly) { "LidAwake-Test.exe" } else { "LidAwake.exe" }
+$procName = if ($TestOnly) { "LidAwake-Test" } else { "LidAwake" }
+
+$running = Get-Process -Name $procName -ErrorAction SilentlyContinue
 if ($running) {
-    Write-Output "Stopping running LidAwake instance..."
+    Write-Output "Stopping running $procName instance..."
     $running | Stop-Process -Force
     Start-Sleep -Milliseconds 400
 }
 
-# Generate multi-resolution .ico from IconFactory.cs
 & "$srcDir\generate-icon.ps1" -OutIcon "$srcDir\LidAwake.ico"
 
-$localOut = Join-Path $srcDir "LidAwake.exe"
+$localOut = Join-Path $srcDir $exeName
 $sources = @(
     "$srcDir\Program.cs",
     "$srcDir\ConfigStore.cs",
     "$srcDir\PowerManager.cs",
     "$srcDir\IconFactory.cs",
+    "$srcDir\BlackoutForm.cs",
     "$srcDir\StatusPopupForm.cs",
     "$srcDir\TrayAppContext.cs"
 )
@@ -36,6 +42,7 @@ $cscArgs = @(
     "/win32icon:$srcDir\LidAwake.ico",
     "/reference:System.dll",
     "/reference:System.Drawing.dll",
+    "/reference:System.Management.dll",
     "/reference:System.Windows.Forms.dll",
     "/reference:System.Runtime.Serialization.dll",
     "/out:$localOut"
@@ -44,6 +51,12 @@ $cscArgs = @(
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
+}
+
+if ($TestOnly) {
+    $sizeKb = [math]::Round((Get-Item $localOut).Length / 1KB, 1)
+    Write-Output "Test branch build ready (production untouched): $localOut ($sizeKb KB)"
+    exit 0
 }
 
 $installDir = Join-Path $env:LOCALAPPDATA "LidAwake"

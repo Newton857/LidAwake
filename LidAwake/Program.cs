@@ -9,7 +9,8 @@ namespace LidAwake
 {
     internal static class Program
     {
-        private const string SingleInstanceMutexName = @"Local\LidAwake_SingleInstance_v1";
+        private const string ProdMutexName = @"Local\LidAwake_SingleInstance_v1";
+        private const string TestMutexName = @"Local\LidAwake_TestInstance_v1";
         private static readonly IntPtr HWND_BROADCAST = new IntPtr(0xffff);
 
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -30,8 +31,16 @@ namespace LidAwake
         {
             EnableDpiAwareness();
 
+            bool isTestBranch = Path.GetFileNameWithoutExtension(Application.ExecutablePath)
+                .EndsWith("-Test", StringComparison.OrdinalIgnoreCase);
+            if (isTestBranch)
+            {
+                ConfigStore.UseTestProfile();
+            }
+
             bool startMinimized = false;
             bool verifyPower = false;
+            bool verifyBlackout = false;
             string snapshotDir = null;
 
             if (args != null)
@@ -47,6 +56,10 @@ namespace LidAwake
                     {
                         verifyPower = true;
                     }
+                    else if (string.Equals(arg, "--verify-blackout", StringComparison.OrdinalIgnoreCase))
+                    {
+                        verifyBlackout = true;
+                    }
                     else if (string.Equals(arg, "--snapshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         snapshotDir = args[++i];
@@ -59,14 +72,21 @@ namespace LidAwake
                 return RunPowerSelfVerify();
             }
 
+            if (verifyBlackout)
+            {
+                return RunBlackoutSelfVerify();
+            }
+
             if (!string.IsNullOrEmpty(snapshotDir))
             {
                 return RunSnapshot(snapshotDir);
             }
 
-            int activateMsg = RegisterWindowMessage("LidAwake_Activate_Msg_v1");
+            string msgName = isTestBranch ? "LidAwake_TestActivate_Msg_v1" : "LidAwake_Activate_Msg_v1";
+            string mutexName = isTestBranch ? TestMutexName : ProdMutexName;
+            int activateMsg = RegisterWindowMessage(msgName);
             bool createdNew;
-            using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
+            using (var mutex = new Mutex(true, mutexName, out createdNew))
             {
                 if (!createdNew)
                 {
@@ -80,7 +100,7 @@ namespace LidAwake
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayAppContext(startMinimized, activateMsg));
+                Application.Run(new TrayAppContext(startMinimized, activateMsg, isTestBranch));
             }
 
             return 0;
@@ -159,6 +179,79 @@ namespace LidAwake
                 File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
 
                 return (enabledOk && restoredOk) ? 0 : 3;
+            }
+        }
+
+        private static int RunBlackoutSelfVerify()
+        {
+            var sb = new StringBuilder();
+            string reportPath = Path.Combine(Path.GetTempPath(), "lidawake-blackout-verify.txt");
+            var config = ConfigStore.Load();
+
+            byte origBrightness;
+            bool hasBrightness = BlackoutForm.TryGetBrightness(out origBrightness);
+            sb.AppendLine("Original Brightness: " + (hasBrightness ? origBrightness.ToString() : "N/A"));
+
+            using (var power = new PowerManager())
+            {
+                string err;
+                if (!power.EnableGuard(config, out err))
+                {
+                    sb.AppendLine("FAIL: EnableGuard failed: " + err);
+                    File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
+                    return 2;
+                }
+
+                if (!power.EnterBlackoutLock(out err))
+                {
+                    power.DisableGuard(config, out err);
+                    sb.AppendLine("FAIL: EnterBlackoutLock failed: " + err);
+                    File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
+                    return 3;
+                }
+
+                bool dimOk = !hasBrightness || BlackoutForm.TrySetBrightness(0);
+                byte dimmedLevel = 255;
+                if (hasBrightness)
+                {
+                    BlackoutForm.TryGetBrightness(out dimmedLevel);
+                }
+
+                double maxGapMs = 0;
+                DateTime prev = DateTime.UtcNow;
+                for (int i = 0; i < 5; i++)
+                {
+                    Thread.Sleep(1000);
+                    DateTime now = DateTime.UtcNow;
+                    double gap = (now - prev).TotalMilliseconds;
+                    if (gap > maxGapMs)
+                    {
+                        maxGapMs = gap;
+                    }
+
+                    prev = now;
+                }
+
+                bool restoreBrightOk = !hasBrightness || BlackoutForm.TrySetBrightness(origBrightness);
+                byte restoredLevel = 255;
+                if (hasBrightness)
+                {
+                    BlackoutForm.TryGetBrightness(out restoredLevel);
+                }
+
+                power.ExitBlackoutLock();
+                power.DisableGuard(config, out err);
+
+                bool pass = dimOk
+                    && restoreBrightOk
+                    && (!hasBrightness || (dimmedLevel == 0 && restoredLevel == origBrightness))
+                    && maxGapMs < 2000;
+
+                sb.AppendLine(string.Format("Dimmed={0}, Restored={1}, MaxGapMs={2:F0}, SystemReq={3}, ExecReq={4}, DisplayReq={5}",
+                    dimmedLevel, restoredLevel, maxGapMs, power.HasSystemRequest, power.HasExecutionRequest, power.HasDisplayRequest));
+                sb.AppendLine("Result: " + (pass ? "PASS" : "FAIL"));
+                File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
+                return pass ? 0 : 4;
             }
         }
 

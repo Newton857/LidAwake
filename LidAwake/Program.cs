@@ -186,7 +186,6 @@ namespace LidAwake
         {
             var sb = new StringBuilder();
             string reportPath = Path.Combine(Path.GetTempPath(), "lidawake-blackout-verify.txt");
-            var config = ConfigStore.Load();
 
             byte origBrightness;
             bool hasBrightness = BlackoutForm.TryGetBrightness(out origBrightness);
@@ -194,21 +193,26 @@ namespace LidAwake
 
             using (var power = new PowerManager())
             {
-                string err;
-                if (!power.EnableGuard(config, out err))
+                uint initAc, initDc;
+                if (!power.GetLidAction(out initAc, out initDc))
                 {
-                    sb.AppendLine("FAIL: EnableGuard failed: " + err);
-                    File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
-                    return 2;
+                    File.WriteAllText(reportPath, "FAIL: Cannot read initial LIDACTION.", Encoding.UTF8);
+                    return 1;
                 }
 
+                string err;
                 if (!power.EnterBlackoutLock(out err))
                 {
-                    power.DisableGuard(config, out err);
                     sb.AppendLine("FAIL: EnterBlackoutLock failed: " + err);
                     File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
                     return 3;
                 }
+
+                bool guardStayedOffDuring = !power.IsGuardEnabled;
+                uint duringAc, duringDc;
+                power.GetLidAction(out duringAc, out duringDc);
+                bool lidUntouchedDuring = (duringAc == initAc && duringDc == initDc);
+                bool locksActiveDuring = power.HasSystemRequest && power.HasExecutionRequest && power.HasDisplayRequest;
 
                 bool dimOk = !hasBrightness || BlackoutForm.TrySetBrightness(0);
                 byte dimmedLevel = 255;
@@ -240,15 +244,25 @@ namespace LidAwake
                 }
 
                 power.ExitBlackoutLock();
-                power.DisableGuard(config, out err);
+
+                uint afterAc, afterDc;
+                power.GetLidAction(out afterAc, out afterDc);
+                bool guardStayedOffAfter = !power.IsGuardEnabled;
+                bool lidUntouchedAfter = (afterAc == initAc && afterDc == initDc);
+                bool locksClearedAfter = !power.HasSystemRequest && !power.HasExecutionRequest && !power.HasDisplayRequest;
 
                 bool pass = dimOk
                     && restoreBrightOk
                     && (!hasBrightness || (dimmedLevel == 0 && restoredLevel == origBrightness))
-                    && maxGapMs < 2000;
+                    && maxGapMs < 2000
+                    && guardStayedOffDuring && guardStayedOffAfter
+                    && lidUntouchedDuring && lidUntouchedAfter
+                    && locksActiveDuring && locksClearedAfter;
 
-                sb.AppendLine(string.Format("Dimmed={0}, Restored={1}, MaxGapMs={2:F0}, SystemReq={3}, ExecReq={4}, DisplayReq={5}",
-                    dimmedLevel, restoredLevel, maxGapMs, power.HasSystemRequest, power.HasExecutionRequest, power.HasDisplayRequest));
+                sb.AppendLine(string.Format("During: IsGuardEnabled={0}, LID={1}/{2}, Locks={3}/{4}/{5}, Dimmed={6}",
+                    power.IsGuardEnabled, duringAc, duringDc, locksActiveDuring, power.HasExecutionRequest, power.HasDisplayRequest, dimmedLevel));
+                sb.AppendLine(string.Format("After: IsGuardEnabled={0}, LID={1}/{2}, LocksCleared={3}, Restored={4}, MaxGapMs={5:F0}",
+                    power.IsGuardEnabled, afterAc, afterDc, locksClearedAfter, restoredLevel, maxGapMs));
                 sb.AppendLine("Result: " + (pass ? "PASS" : "FAIL"));
                 File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
                 return pass ? 0 : 4;

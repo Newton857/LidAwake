@@ -43,7 +43,7 @@ namespace LidAwake
             _toggleMenuItem.Click += (s, e) => ToggleGuard();
 
             var screenOffItem = new ToolStripMenuItem("暗屏挂机（0% 亮度黑屏，后台与 Agent 不断）");
-            screenOffItem.Click += (s, e) => EnterBlackoutWithGuard();
+            screenOffItem.Click += (s, e) => EnterBlackoutMode();
 
             var openPanelItem = new ToolStripMenuItem("打开状态面板");
             openPanelItem.Click += (s, e) => _popup.ShowNearTray();
@@ -114,7 +114,7 @@ namespace LidAwake
                 _config,
                 activateMsg,
                 ToggleGuard,
-                EnterBlackoutWithGuard,
+                EnterBlackoutMode,
                 SetTheme,
                 SetLowBatteryGuard,
                 SetAutoStart,
@@ -168,7 +168,7 @@ namespace LidAwake
             RefreshAllUi();
         }
 
-        private void EnterBlackoutWithGuard()
+        private void EnterBlackoutMode()
         {
             if (_blackoutForm != null && !_blackoutForm.IsDisposed)
             {
@@ -176,15 +176,11 @@ namespace LidAwake
                 return;
             }
 
-            if (!_power.IsGuardEnabled)
+            if (_config.LowBatteryGuardEnabled && IsBatteryCritical())
             {
-                string err;
-                if (!_power.EnableGuard(_config, out err))
-                {
-                    ShowNotice("开启失败", err ?? "无法启用合盖不睡眠。", ToolTipIcon.Error);
-                    RefreshAllUi();
-                    return;
-                }
+                ShowNotice("电量过低", "当前电池电量已低于 10%，请插电或关闭低电量保护后再开启暗屏挂机。", ToolTipIcon.Warning);
+                RefreshAllUi();
+                return;
             }
 
             string lockErr;
@@ -249,17 +245,26 @@ namespace LidAwake
 
         private void CheckLowBatteryGuard()
         {
-            if (!_power.IsGuardEnabled || !_config.LowBatteryGuardEnabled)
+            if ((!_power.IsGuardEnabled && !_power.IsBlackoutActive) || !_config.LowBatteryGuardEnabled)
             {
                 return;
             }
 
             if (IsBatteryCritical())
             {
-                string err;
-                _power.DisableGuard(_config, out err);
+                if (_blackoutForm != null && !_blackoutForm.IsDisposed)
+                {
+                    _blackoutForm.Close();
+                }
+
+                if (_power.IsGuardEnabled)
+                {
+                    string err;
+                    _power.DisableGuard(_config, out err);
+                }
+
                 RefreshAllUi();
-                ShowNotice("低电量自动保护已触发", "电池电量已低于 10%，已自动关闭合盖不睡眠并恢复正常睡眠。", ToolTipIcon.Warning);
+                ShowNotice("低电量自动保护已触发", "电池电量已低于 10%，已自动退出守护并恢复正常睡眠。", ToolTipIcon.Warning);
             }
         }
 
@@ -301,7 +306,7 @@ namespace LidAwake
             _lowBatteryMenuItem.Checked = _config.LowBatteryGuardEnabled;
             _autoStartMenuItem.Checked = ConfigStore.IsAutoStartEnabled();
 
-            _batteryTimer.Enabled = active && _config.LowBatteryGuardEnabled;
+            _batteryTimer.Enabled = (active || _power.IsBlackoutActive) && _config.LowBatteryGuardEnabled;
 
             if (_popup.Visible)
             {
@@ -351,6 +356,11 @@ namespace LidAwake
                 _blackoutForm.Close();
                 _blackoutForm.Dispose();
                 _blackoutForm = null;
+            }
+
+            if (_power.IsBlackoutActive)
+            {
+                _power.ExitBlackoutLock();
             }
 
             if (_power.IsGuardEnabled || _config.GuardActiveLastSession)

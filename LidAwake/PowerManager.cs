@@ -393,20 +393,20 @@ namespace LidAwake
 
         public void ExitBlackoutLock()
         {
-            if (_powerRequestHandle != IntPtr.Zero && HasDisplayRequest)
-            {
-                PowerClearRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
-                HasDisplayRequest = false;
-            }
-
-            IsBlackoutActive = false;
             if (IsGuardEnabled)
             {
+                if (_powerRequestHandle != IntPtr.Zero && HasDisplayRequest)
+                {
+                    PowerClearRequest(_powerRequestHandle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
+                    HasDisplayRequest = false;
+                }
+
+                IsBlackoutActive = false;
                 SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
             }
             else
             {
-                SetThreadExecutionState(ES_CONTINUOUS);
+                ReleaseWakeLocks();
             }
         }
 

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LidAwake — Liquid Glass</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-theme="dark">
+  <!-- First child of body: full-window WebGL liquid glass renderer -->
+  <canvas id="glassCanvas"></canvas>
+
+  <main class="shell">
+    <!-- Draggable Apple Control Center header -->
+    <header class="header" id="dragRegion" data-ink="sheet">
+      <div class="brand">
+        <div class="app-icon-wrap">
+          <img id="appIcon" class="app-icon" alt="LidAwake" />
+        </div>
+        <div class="brand-text">
+          <div class="title-row">
+            <h1 class="app-title">LidAwake</h1>
+            <span id="testTag" class="test-tag hidden">测试</span>
+          </div>
+          <div id="statusBadge" class="status-badge">
+            <span class="status-dot"></span>
+            <span id="statusText">正常睡眠 · 已关闭</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="切换浅色 / 深色液态玻璃" data-glass data-glass-hot data-glass-strength="0.5" data-ink="panel">
+          <span id="themeIcon">🌙</span>
+        </button>
+        <button id="closeBtn" class="icon-btn" type="button" title="收起到托盘 (Esc)" data-glass data-glass-hot data-glass-strength="0.5" data-ink="panel">
+          <span>✕</span>
+        </button>
+      </div>
+    </header>
+
+    <p id="subTitle" class="subtitle" data-ink="sheet">
+      当前遵循系统默认合盖睡眠策略，点击下方按钮一键开启
+    </p>
+
+    <!-- Hero action buttons: true refractive glass lenses with fingertip press -->
+    <section class="actions">
+      <button id="toggleBtn" class="hero-btn is-idle" type="button" data-glass data-glass-hot data-glass-strength="0.9">
+        <span class="btn-shine"></span>
+        <span id="toggleBtnText" class="btn-label">开启合盖不睡眠（插电 / 电池通用）</span>
+      </button>
+
+      <button id="blackoutBtn" class="blackout-btn" type="button" data-glass data-glass-hot data-glass-strength="0.85">
+        <span class="btn-shine"></span>
+        <span class="btn-label">暗屏挂机（0% 亮度黑屏，后台与 Agent 不断）</span>
+      </button>
+    </section>
+
+    <!-- System real-time verification glass card -->
+    <section id="verifyCard" class="glass-card" data-glass data-ink="panel">
+      <div class="card-heading">系统实时核验（直接读取 Windows 内核状态）</div>
+      <div class="kv-list">
+        <div class="kv-row">
+          <span class="kv-key">合盖策略</span>
+          <span id="lidVal" class="kv-val">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">防冻结锁</span>
+          <span id="lockVal" class="kv-val">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">当前供电</span>
+          <span id="powerVal" class="kv-val">—</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick settings glass card -->
+    <section id="settingsCard" class="glass-card settings-card" data-glass data-ink="panel">
+      <label class="switch-row" for="lowBatteryCheck">
+        <div class="switch-meta">
+          <span class="switch-title">电池低于 10% 自动关闭不睡眠</span>
+          <span class="switch-sub">保护电池不过放；Windows 底线 2% 休眠仍保留</span>
+        </div>
+        <span class="ios-switch">
+          <input id="lowBatteryCheck" type="checkbox" />
+          <span class="ios-track"></span>
+        </span>
+      </label>
+
+      <div class="divider"></div>
+
+      <label class="switch-row" for="autoStartCheck">
+        <div class="switch-meta">
+          <span class="switch-title">开机自动启动</span>
+          <span class="switch-sub">默认关闭态静默缩入托盘</span>
+        </div>
+        <span class="ios-switch">
+          <input id="autoStartCheck" type="checkbox" />
+          <span class="ios-track"></span>
+        </span>
+      </label>
+
+      <div class="divider"></div>
+
+      <div class="seg-row">
+        <span class="seg-label">托盘图标</span>
+        <div class="seg-group" id="iconSeg">
+          <button type="button" class="seg-btn" data-icon-theme="Owl">猫头鹰</button>
+          <button type="button" class="seg-btn" data-icon-theme="Coffee">咖啡杯</button>
+          <button type="button" class="seg-btn" data-icon-theme="BoltMoon">闪电月亮</button>
+        </div>
+      </div>
+
+      <div class="seg-row">
+        <span class="seg-label">玻璃背板</span>
+        <div class="seg-group" id="backdropSeg">
+          <button type="button" class="seg-btn" data-glass-mode="live">透视桌面</button>
+          <button type="button" class="seg-btn" data-glass-mode="wallpaper">壁纸折射</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer" data-ink="sheet">
+      <span class="footer-hint">拖顶栏可移动 · 点空白处缩入托盘</span>
+      <button id="exitBtn" class="exit-btn" type="button" data-glass data-glass-hot data-glass-strength="0.55">
+        彻底退出
+      </button>
+    </footer>
+  </main>
+
+  <script src="glass.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

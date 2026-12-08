@@ -10,7 +10,8 @@ namespace LidAwake
         private readonly AppConfig _config;
         private readonly PowerManager _power;
         private readonly NotifyIcon _trayIcon;
-        private readonly StatusPopupForm _popup;
+        private IStatusPopup _popup;
+        private readonly int _activateMsg;
 
         private readonly ToolStripMenuItem _toggleMenuItem;
         private readonly ToolStripMenuItem _owlMenuItem;
@@ -25,8 +26,9 @@ namespace LidAwake
         private Icon _currentTrayIcon;
         private bool _exiting;
 
-        public TrayAppContext(bool startMinimized, int activateMsg, bool isTestBranch)
+        public TrayAppContext(bool startMinimized, int activateMsg, bool isTestBranch, bool forceClassicUi)
         {
+            _activateMsg = activateMsg;
             _isTestBranch = isTestBranch;
             _config = ConfigStore.Load();
             _power = new PowerManager();
@@ -109,18 +111,8 @@ namespace LidAwake
                 }
             };
 
-            _popup = new StatusPopupForm(
-                _power,
-                _config,
-                activateMsg,
-                ToggleGuard,
-                EnterBlackoutMode,
-                SetTheme,
-                SetLowBatteryGuard,
-                SetAutoStart,
-                ExitGracefully);
-
-            _popup.ActivateRequested += () => _popup.ShowNearTray();
+            _popup = CreatePopup(forceClassicUi);
+            WirePopup(_popup);
 
             // Force handle creation so single-instance WndProc receives activation messages even when hidden.
             IntPtr unusedHandle = _popup.Handle;
@@ -202,6 +194,100 @@ namespace LidAwake
                 RefreshAllUi();
             };
             _blackoutForm.Show();
+        }
+
+        private IStatusPopup CreatePopup(bool forceClassicUi)
+        {
+            if (!forceClassicUi && !string.IsNullOrEmpty(LiquidGlassPopupForm.ResolveUiDirectory()))
+            {
+                try
+                {
+                    var glass = new LiquidGlassPopupForm(
+                        _power,
+                        _config,
+                        _activateMsg,
+                        _isTestBranch,
+                        ToggleGuard,
+                        EnterBlackoutMode,
+                        SetTheme,
+                        SetLowBatteryGuard,
+                        SetAutoStart,
+                        SetGlassBackdropMode,
+                        SetGlassTheme,
+                        ExitGracefully);
+                    glass.FallbackRequested += OnGlassFallbackRequested;
+                    return glass;
+                }
+                catch
+                {
+                    // Fall back to classic WinForms popup safely.
+                }
+            }
+
+            return CreateClassicPopup();
+        }
+
+        private StatusPopupForm CreateClassicPopup()
+        {
+            return new StatusPopupForm(
+                _power,
+                _config,
+                _activateMsg,
+                ToggleGuard,
+                EnterBlackoutMode,
+                SetTheme,
+                SetLowBatteryGuard,
+                SetAutoStart,
+                ExitGracefully);
+        }
+
+        private void WirePopup(IStatusPopup popup)
+        {
+            popup.ActivateRequested += () => _popup.ShowNearTray();
+        }
+
+        private void OnGlassFallbackRequested(string reason)
+        {
+            bool wasVisible = _popup != null && _popup.Visible;
+            var old = _popup;
+            _popup = CreateClassicPopup();
+            WirePopup(_popup);
+            IntPtr unusedHandle = _popup.Handle;
+            if (wasVisible)
+            {
+                _popup.ShowNearTray();
+            }
+
+            if (old != null)
+            {
+                try
+                {
+                    old.Hide();
+                    old.Dispose();
+                }
+                catch
+                {
+                    // Ignore cleanup error on failed WebView2 popup.
+                }
+            }
+        }
+
+        private void SetGlassBackdropMode(string mode)
+        {
+            _config.GlassBackdropMode = string.Equals(mode, "wallpaper", StringComparison.OrdinalIgnoreCase)
+                ? "wallpaper"
+                : "live";
+            ConfigStore.Save(_config);
+            RefreshAllUi();
+        }
+
+        private void SetGlassTheme(string theme)
+        {
+            _config.GlassTheme = string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase)
+                ? "light"
+                : "dark";
+            ConfigStore.Save(_config);
+            RefreshAllUi();
         }
 
         private void SetTheme(IconTheme theme)
@@ -347,9 +433,25 @@ namespace LidAwake
 
             _exiting = true;
             _batteryTimer.Stop();
+            _batteryTimer.Dispose();
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             SystemEvents.SessionEnding -= OnSessionEnding;
             Application.ApplicationExit -= OnApplicationExit;
+
+            if (_popup != null)
+            {
+                try
+                {
+                    _popup.Hide();
+                    _popup.Dispose();
+                }
+                catch
+                {
+                    // Ignore teardown errors on WebView2 host during shutdown.
+                }
+
+                _popup = null;
+            }
 
             if (_blackoutForm != null && !_blackoutForm.IsDisposed)
             {

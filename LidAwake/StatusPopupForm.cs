@@ -5,7 +5,17 @@ using System.Windows.Forms;
 
 namespace LidAwake
 {
-    public sealed class StatusPopupForm : Form
+    public interface IStatusPopup : IDisposable
+    {
+        bool Visible { get; }
+        IntPtr Handle { get; }
+        event Action ActivateRequested;
+        void RefreshView();
+        void ShowNearTray();
+        void Hide();
+    }
+
+    public sealed class StatusPopupForm : Form, IStatusPopup
     {
         private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const int DWMWCP_ROUND = 2;

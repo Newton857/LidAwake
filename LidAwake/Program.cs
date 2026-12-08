@@ -39,9 +39,11 @@ namespace LidAwake
             }
 
             bool startMinimized = false;
+            bool forceClassicUi = false;
             bool verifyPower = false;
             bool verifyBlackout = false;
             string snapshotDir = null;
+            string glassVerifyDir = null;
 
             if (args != null)
             {
@@ -51,6 +53,10 @@ namespace LidAwake
                     if (string.Equals(arg, "--startup", StringComparison.OrdinalIgnoreCase))
                     {
                         startMinimized = true;
+                    }
+                    else if (string.Equals(arg, "--classic-ui", StringComparison.OrdinalIgnoreCase))
+                    {
+                        forceClassicUi = true;
                     }
                     else if (string.Equals(arg, "--verify-power", StringComparison.OrdinalIgnoreCase))
                     {
@@ -63,6 +69,10 @@ namespace LidAwake
                     else if (string.Equals(arg, "--snapshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         snapshotDir = args[++i];
+                    }
+                    else if (string.Equals(arg, "--glass-verify", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        glassVerifyDir = args[++i];
                     }
                 }
             }
@@ -80,6 +90,11 @@ namespace LidAwake
             if (!string.IsNullOrEmpty(snapshotDir))
             {
                 return RunSnapshot(snapshotDir);
+            }
+
+            if (!string.IsNullOrEmpty(glassVerifyDir))
+            {
+                return RunGlassVerify(glassVerifyDir, isTestBranch);
             }
 
             string msgName = isTestBranch ? "LidAwake_TestActivate_Msg_v1" : "LidAwake_Activate_Msg_v1";
@@ -100,7 +115,7 @@ namespace LidAwake
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayAppContext(startMinimized, activateMsg, isTestBranch));
+                Application.Run(new TrayAppContext(startMinimized, activateMsg, isTestBranch, forceClassicUi));
             }
 
             return 0;
@@ -298,6 +313,161 @@ namespace LidAwake
             }
 
             return 0;
+        }
+
+        private static int RunGlassVerify(string outputDir, bool isTestBranch)
+        {
+            Directory.CreateDirectory(outputDir);
+            string tracePath = Path.Combine(outputDir, "glass-trace.log");
+            Action<string> log = msg => File.AppendAllText(tracePath, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + Environment.NewLine, Encoding.UTF8);
+            File.WriteAllText(tracePath, "", Encoding.UTF8);
+
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) =>
+            {
+                log("ThreadException: " + e.Exception);
+                Application.ExitThread();
+            };
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            var config = ConfigStore.Load();
+            config.GlassTheme = "dark";
+            config.GlassBackdropMode = "live";
+
+            bool webglOk = false;
+            int panelCount = 0;
+            bool backdropOk = false;
+            string fallbackErr = null;
+            int stage = 0;
+
+            try
+            {
+                log("Creating PowerManager & LiquidGlassPopupForm...");
+                using (var power = new PowerManager())
+                using (var form = new LiquidGlassPopupForm(
+                    power,
+                    config,
+                    0,
+                    isTestBranch,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    m => config.GlassBackdropMode = m,
+                    t => config.GlassTheme = t,
+                    null))
+                {
+                    form.SuppressDeactivateHide = true;
+                    form.FallbackRequested += err =>
+                    {
+                        log("FallbackRequested: " + err);
+                        fallbackErr = err;
+                        Application.ExitThread();
+                    };
+                    form.TelemetryReceived += (wg, pc, bd) =>
+                    {
+                        log(string.Format("Telemetry: webgl={0}, panels={1}, backdrop={2}", wg, pc, bd));
+                        webglOk = wg;
+                        panelCount = pc;
+                        backdropOk = bd;
+                    };
+
+                    bool webReady = false;
+                    form.WebReady += () =>
+                    {
+                        log("WebReady received!");
+                        webReady = true;
+                    };
+
+                    using (var watchdog = new System.Windows.Forms.Timer { Interval = 18000 })
+                    using (var timer = new System.Windows.Forms.Timer { Interval = 700 })
+                    {
+                        watchdog.Tick += (s, e) =>
+                        {
+                            log("Watchdog timeout!");
+                            fallbackErr = "timeout waiting for WebView2";
+                            watchdog.Stop();
+                            Application.ExitThread();
+                        };
+
+                        bool busy = false;
+                        timer.Tick += async (s, e) =>
+                        {
+                            if (busy || !webReady)
+                            {
+                                return;
+                            }
+
+                            busy = true;
+                            try
+                            {
+                                log("Timer tick stage=" + stage);
+                                if (stage == 0)
+                                {
+                                    form.RequestTelemetry();
+                                    stage = 1;
+                                }
+                                else if (stage == 1)
+                                {
+                                    await form.CaptureWebViewPngAsync(Path.Combine(outputDir, "glass-dark.png"));
+                                    log("Captured glass-dark.png, switching to light theme...");
+                                    form.SetGlassThemeProgrammatic("light");
+                                    await System.Threading.Tasks.Task.Delay(900);
+                                    stage = 2;
+                                }
+                                else if (stage == 2)
+                                {
+                                    form.RequestTelemetry();
+                                    await form.CaptureWebViewPngAsync(Path.Combine(outputDir, "glass-light.png"));
+                                    log("Captured glass-light.png, finishing...");
+                                    timer.Stop();
+                                    watchdog.Stop();
+                                    form.Close();
+                                    Application.ExitThread();
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                log("Tick exception: " + ex);
+                                fallbackErr = ex.Message;
+                                timer.Stop();
+                                watchdog.Stop();
+                                Application.ExitThread();
+                            }
+                            finally
+                            {
+                                busy = false;
+                            }
+                        };
+
+                        log("Calling ShowNearTray...");
+                        form.ShowNearTray();
+                        log("ShowNearTray returned, starting timer & Application.Run...");
+                        watchdog.Start();
+                        timer.Start();
+                        Application.Run();
+                        log("Application.Run returned.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log("Exception: " + ex);
+                fallbackErr = ex.Message;
+            }
+
+            bool pass = string.IsNullOrEmpty(fallbackErr) && webglOk && panelCount > 0 && backdropOk;
+            var sb = new StringBuilder();
+            sb.AppendLine("FallbackError: " + (fallbackErr ?? "none"));
+            sb.AppendLine("WebGL: " + webglOk);
+            sb.AppendLine("PanelCount: " + panelCount);
+            sb.AppendLine("BackdropLoaded: " + backdropOk);
+            sb.AppendLine("Result: " + (pass ? "PASS" : "FAIL"));
+            File.WriteAllText(Path.Combine(outputDir, "glass-verify.txt"), sb.ToString(), Encoding.UTF8);
+            return pass ? 0 : 5;
         }
     }
 }

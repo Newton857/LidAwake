@@ -3,5 +3,8 @@
 *.pdb
 *.tmp
 *.log
+*.dll
+*.nupkg
 bin/
 obj/
+LidAwake/deps/

@@ -30,6 +30,12 @@ namespace LidAwake
         [DataMember]
         public int LowBatteryThreshold { get; set; }
 
+        [DataMember]
+        public string GlassBackdropMode { get; set; }
+
+        [DataMember]
+        public string GlassTheme { get; set; }
+
         public AppConfig()
         {
             OriginalLidAc = 1;
@@ -39,6 +45,8 @@ namespace LidAwake
             IconTheme = "Coffee";
             LowBatteryGuardEnabled = true;
             LowBatteryThreshold = 10;
+            GlassBackdropMode = "live";
+            GlassTheme = "dark";
         }
     }
 
@@ -95,6 +103,24 @@ namespace LidAwake
                     if (loaded.LowBatteryThreshold <= 0 || loaded.LowBatteryThreshold > 50)
                     {
                         loaded.LowBatteryThreshold = 10;
+                    }
+
+                    if (!string.Equals(loaded.GlassBackdropMode, "wallpaper", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.GlassBackdropMode = "live";
+                    }
+                    else
+                    {
+                        loaded.GlassBackdropMode = "wallpaper";
+                    }
+
+                    if (!string.Equals(loaded.GlassTheme, "light", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.GlassTheme = "dark";
+                    }
+                    else
+                    {
+                        loaded.GlassTheme = "light";
                     }
 
                     return loaded;
